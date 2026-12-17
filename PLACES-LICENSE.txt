@@ -1,0 +1,9 @@
+Kerala postal locality directory
+Source: GeoNames (https://www.geonames.org/), via zauberware's CSV conversion
+https://github.com/zauberware/postal-codes-json-xml-csv/blob/master/data/IN.zip
+License: Creative Commons Attribution 4.0 International
+https://creativecommons.org/licenses/by/4.0/
+
+Fair Taxi selected the Kerala records and retained locality, district and postal code.
+The transformed list strips post-office suffixes, removes duplicate rows and normalizes the Kasaragod district spelling.
+Pilot stops and selected transport hubs are added by Fair Taxi.
