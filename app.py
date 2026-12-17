@@ -1,3 +1,4 @@
+import os
 import json
 import pg_store
 from storage import database_path
@@ -19,6 +20,15 @@ from pydantic import BaseModel, Field
 from matching import IST, STOPS, SPURS, evaluate, moment, duration, meeting_match
 
 from accounts import provision_admin
+
+HOSTED = os.getenv("VERCEL") == "1"
+if HOSTED:
+    # Never fall back to temporary demo storage in a shared deployment.
+    if not pg_store.using_postgres() or not all(os.getenv(k) for k in
+            ("PGHOST", "PGDATABASE", "PGUSER", "PGPASSWORD")):
+        raise RuntimeError("Configure shared PostgreSQL before deployment.")
+    os.environ["PGSSLMODE"] = "verify-full"
+    os.environ["PGSSLROOTCERT"] = "system"
 
 ROOT = Path(__file__).parent
 DB = str(database_path())
@@ -73,6 +83,19 @@ def init():
         for index in ("posts_owner ON posts(owner)","offers_leg ON offers(leg)",
                       "offers_rider ON offers(rider)","pending_expiry ON offers(expires) WHERE status='pending'"):
             db.execute("CREATE INDEX IF NOT EXISTS "+index)
+        if HOSTED:
+            # A fresh shared database starts without sample riders or rides.
+            # The one-time password is supplied privately, never in the client.
+            password = os.getenv("LIFT_ADMIN_BOOTSTRAP")
+            if password and db.execute("SELECT digest FROM accounts WHERE id='admin'").fetchone()[0] == "locked":
+                import secrets
+                from accounts import derive
+                if len(password) < 20 or len(password) > 128:
+                    raise RuntimeError("Use a random bootstrap password of 20 to 128 characters.")
+                salt = secrets.token_hex(16)
+                db.execute("UPDATE accounts SET salt=?, digest=? WHERE id='admin' AND digest='locked'",
+                           (salt, derive(password, salt)))
+            return
         setting=db.execute("SELECT approved FROM settings WHERE id=1").fetchone()
         for uid,(name,role) in STARTERS.items():
             approved=uid=="devan" and (setting[0] if setting else 1)
