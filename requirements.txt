@@ -2,3 +2,4 @@ fastapi==0.141.1
 uvicorn==0.52.1
 Pillow==13.0.0
 psycopg[binary]==3.3.9
+certifi>=2025.1.31
