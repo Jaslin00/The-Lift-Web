@@ -21,7 +21,15 @@ from matching import IST, STOPS, SPURS, evaluate, moment, duration, meeting_matc
 from accounts import provision_admin
 
 ROOT = Path(__file__).parent
-DB = str(database_path())
+import os, re, secrets, tempfile, shutil, threading
+from contextvars import ContextVar
+from fastapi.responses import HTMLResponse
+
+DEMO = os.getenv("VERCEL") == "1" and not pg_store.using_postgres()
+demo_dir = Path(tempfile.mkdtemp(prefix="lift-")) if DEMO else None
+DB = str(demo_dir / "template.sqlite" if DEMO else database_path())
+active_db = ContextVar("active_db", default=DB)
+demo_lock = threading.Lock()
 if not pg_store.using_postgres():
     Path(DB).parent.mkdir(parents=True,exist_ok=True)
 def account(db,uid):
@@ -39,7 +47,7 @@ def transaction(readonly=False):
         with pg_store.transaction(readonly) as session:
             yield session
         return
-    db = sqlite3.connect(DB, timeout=10)
+    db = sqlite3.connect(active_db.get(), timeout=10)
     db.row_factory = sqlite3.Row
     try:
         db.execute("BEGIN" if readonly else "BEGIN IMMEDIATE")
@@ -88,6 +96,49 @@ def init():
 init()
 app = FastAPI(title="Fair Taxi")
 app.include_router(router(transaction))
+
+if DEMO:
+    # Each browser gets a private disposable copy, including its own demo staff.
+    from accounts import derive
+    with transaction() as db:
+        for uid in ("maya", "devan", "admin"):
+            salt = secrets.token_hex(16)
+            db.execute("UPDATE accounts SET salt=?, digest=? WHERE id=?",
+                       (salt, derive("TryLift2026", salt), uid))
+
+    @app.middleware("http")
+    async def demo_session(req: Request, call_next):
+        key = req.cookies.get("__Host-liftdemo", "")
+        fresh = not re.fullmatch("[0-9a-f]{64}", key)
+        if fresh:
+            key = secrets.token_hex(32)
+        path = req.url.path
+        if path in ("/", "/index.html", "/client", "/driver", "/operations"):
+            user = {"/driver":"devan", "/operations":"admin"}.get(path, "maya")
+            banner = ('<aside style="background:#ffedbf;color:#243732;text-align:center;padding:10px;font:15px/1.5 system-ui">'
+                      'Private demo · Data may reset. Use fictional details only. '
+                      f'Sign in with <b>{user}</b> and <b>TryLift2026</b></aside>')
+            html = (ROOT/"web"/"index.html").read_text(encoding="utf-8")
+            response = HTMLResponse(html.replace("<body>", "<body>"+banner))
+        elif path.startswith("/api/"):
+            target = demo_dir / (key + ".sqlite")
+            with demo_lock:
+                if not target.exists():
+                    if len(list(demo_dir.glob("*.sqlite"))) >= 501 or shutil.disk_usage(demo_dir).free < 32*1024**2:
+                        return Response('{"detail":"Demo is at capacity."}', status_code=503, media_type="application/json")
+                    shutil.copyfile(DB, target)
+            token = active_db.set(str(target))
+            try:
+                response = await call_next(req)
+            finally:
+                active_db.reset(token)
+        else:
+            return await call_next(req)
+        if fresh:
+            response.set_cookie("__Host-liftdemo", key, secure=True, httponly=True, samesite="lax")
+        response.headers["Cache-Control"] = "private, no-store"
+        response.headers["X-Robots-Tag"] = "noindex"
+        return response
 
 class Post(BaseModel):
     origin:str
