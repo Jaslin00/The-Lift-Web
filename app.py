@@ -24,6 +24,7 @@ from accounts import provision_admin
 HOSTED = os.getenv("VERCEL") == "1"
 if HOSTED:
     # Never fall back to temporary demo storage in a shared deployment.
+    import certifi
     from urllib.parse import urlsplit, unquote
     db_url = urlsplit(os.environ["LIFT_DATABASE_URL"])
     if not db_url.hostname or not db_url.hostname.endswith(".neon.tech") or not db_url.password:
@@ -31,7 +32,7 @@ if HOSTED:
     os.environ.update(FAIRTAXI_BACKEND="postgres", PGHOST=db_url.hostname,
                       PGPORT=str(db_url.port or 5432), PGDATABASE=unquote(db_url.path[1:]),
                       PGUSER=unquote(db_url.username), PGPASSWORD=unquote(db_url.password),
-                      PGSSLMODE="verify-full", PGSSLROOTCERT="system", PGCHANNELBINDING="require")
+                      PGSSLMODE="verify-full", PGSSLROOTCERT=certifi.where(), PGCHANNELBINDING="require")
     del db_url
 
 ROOT = Path(__file__).parent
