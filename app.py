@@ -24,11 +24,15 @@ from accounts import provision_admin
 HOSTED = os.getenv("VERCEL") == "1"
 if HOSTED:
     # Never fall back to temporary demo storage in a shared deployment.
-    if not pg_store.using_postgres() or not all(os.getenv(k) for k in
-            ("PGHOST", "PGDATABASE", "PGUSER", "PGPASSWORD")):
-        raise RuntimeError("Configure shared PostgreSQL before deployment.")
-    os.environ["PGSSLMODE"] = "verify-full"
-    os.environ["PGSSLROOTCERT"] = "system"
+    from urllib.parse import urlsplit, unquote
+    db_url = urlsplit(os.environ["LIFT_DATABASE_URL"])
+    if not db_url.hostname or not db_url.hostname.endswith(".neon.tech") or not db_url.password:
+        raise RuntimeError("Configure the private Neon connection.")
+    os.environ.update(FAIRTAXI_BACKEND="postgres", PGHOST=db_url.hostname,
+                      PGPORT=str(db_url.port or 5432), PGDATABASE=unquote(db_url.path[1:]),
+                      PGUSER=unquote(db_url.username), PGPASSWORD=unquote(db_url.password),
+                      PGSSLMODE="verify-full", PGSSLROOTCERT="system", PGCHANNELBINDING="require")
+    del db_url
 
 ROOT = Path(__file__).parent
 DB = str(database_path())
@@ -80,9 +84,10 @@ def init():
                 db.execute(sql)
             install(db)
             reviews.install(db)
-        for index in ("posts_owner ON posts(owner)","offers_leg ON offers(leg)",
-                      "offers_rider ON offers(rider)","pending_expiry ON offers(expires) WHERE status='pending'"):
-            db.execute("CREATE INDEX IF NOT EXISTS "+index)
+        if not HOSTED:
+            for index in ("posts_owner ON posts(owner)","offers_leg ON offers(leg)",
+                          "offers_rider ON offers(rider)","pending_expiry ON offers(expires) WHERE status='pending'"):
+                db.execute("CREATE INDEX IF NOT EXISTS "+index)
         if HOSTED:
             # A fresh shared database starts without sample riders or rides.
             # The one-time password is supplied privately, never in the client.
